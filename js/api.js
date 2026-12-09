@@ -13,7 +13,11 @@ function clearPw() { sessionStorage.removeItem(PW_KEY); }
 async function callRegi(action, payload) {
   const res = await fetch(REGI_API, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: CONFIG.SUPABASE_ANON_KEY,
+      Authorization: 'Bearer ' + CONFIG.SUPABASE_ANON_KEY,
+    },
     body: JSON.stringify({ password: getPw(), action, payload: payload || {} }),
   });
   const data = await res.json().catch(() => ({}));
@@ -29,7 +33,11 @@ async function callRegi(action, payload) {
 async function pingPw(pw) {
   const res = await fetch(REGI_API, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: CONFIG.SUPABASE_ANON_KEY,
+      Authorization: 'Bearer ' + CONFIG.SUPABASE_ANON_KEY,
+    },
     body: JSON.stringify({ password: pw, action: 'ping' }),
   });
   return res.ok;
