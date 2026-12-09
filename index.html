@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#4A9BA8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="鳥とんレジ">
+  <title>🍗 鳥とん レジ</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="css/register.css?v=1">
+  <script src="js/config.js?v=1"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+
+<!-- ===== スタート画面 ===== -->
+<div id="start-screen">
+  <div class="start-card">
+    <h1>🍗 鳥とん レジ</h1>
+    <p class="sub">本日の販売を開始します</p>
+    <button id="btn-start-shift">🛒 販売開始</button>
+    <button id="btn-start-fullscreen" style="width:100%;margin-top:10px;padding:11px;border-radius:12px;background:#f3f4f6;color:#4b5563;font-size:13px;font-weight:500;">
+      ⛶ 全画面で使う
+    </button>
+    <div class="start-tools">
+      <button class="cash-btn" data-open="cash-open">💰<br>入金（釣銭準備）</button>
+      <button data-open="menu-mng">📝<br>メニュー管理</button>
+      <button data-open="records">📊<br>記録管理</button>
+      <button data-open="qr-mng">📱<br>QR設定</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== レジ画面 ===== -->
+<div id="register-screen" hidden>
+  <header class="regi-header">
+    <div id="sales-toggle" title="タップで本日の売上を表示/非表示">
+      <h1>🍗 鳥とん レジ</h1>
+      <div class="sales-box" id="sales-display" hidden>
+        <div class="sales-label">本日の売上</div>
+        <span id="sales-amount">¥0</span> <small id="sales-count" style="color:#9ca3af;font-size:12px;">(0件)</small>
+      </div>
+    </div>
+    <button class="burger" id="btn-burger" aria-label="メニューを開く">
+      <span></span><span></span><span></span>
+    </button>
+  </header>
+
+  <div class="regi-main">
+    <!-- 左: カート -->
+    <aside class="cart">
+      <div class="cart-head">
+        <h2>お会計内容</h2>
+        <button id="btn-clear-cart">カートを空に</button>
+      </div>
+      <div class="cart-items always-scroll" id="cart-items"></div>
+      <div class="cart-foot">
+        <div class="cart-total">
+          <span class="label">合計</span>
+          <span class="amount" id="cart-total">¥0</span>
+        </div>
+        <button id="btn-checkout">お会計へ</button>
+      </div>
+    </aside>
+
+    <!-- 右: 商品 -->
+    <div class="menu-area always-scroll" id="menu-area"></div>
+  </div>
+</div>
+
+<!-- ===== お会計（全画面） ===== -->
+<div class="checkout-screen" id="checkout-screen" hidden>
+  <header class="pay-header">
+    <h2>お会計</h2>
+    <div class="mode-toggle">
+      <button id="mode-denom" class="active">額面</button>
+      <button id="mode-keypad">数字</button>
+    </div>
+    <button class="pay-close" id="checkout-close">×</button>
+  </header>
+  <div class="pay-main">
+    <!-- 左: 明細 -->
+    <div class="pay-left">
+      <div class="pay-items always-scroll" id="pay-items"></div>
+      <div class="pay-summary">
+        <div class="line"><span class="k" id="pay-count">0 点</span><span class="v" id="pay-total">¥0</span></div>
+        <div class="line total-line"><span class="k">預かり</span><span class="v big" id="pay-paid">¥0</span></div>
+        <div class="line"><span class="k">お釣り</span><span class="v big" id="pay-change">-¥0</span></div>
+      </div>
+      <div class="pay-actions">
+        <button class="fix-btn" id="checkout-back">◀ 修正</button>
+        <button class="done-btn" id="checkout-done">完了</button>
+      </div>
+    </div>
+    <!-- 中央: 金種/商品数設定 -->
+    <div class="pay-center" id="pay-center"></div>
+    <!-- 右: テンキー -->
+    <div class="pay-right">
+      <div class="keypad" id="pay-keypad"></div>
+      <div class="keypad-extra">
+        <button class="c-btn" id="pay-keypad-c">C</button>
+        <button class="ok-btn" id="pay-keypad-ok">✓ 確定 → 次</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 清算（全画面・販売終了フロー） ===== -->
+<div class="cash-screen" id="cash-screen" hidden>
+  <header class="pay-header">
+    <h2>💰 清算（お金の計算）</h2>
+    <div style="margin-left:auto;color:rgba(255,255,255,.7);font-size:12px;">販売を終えるときは「販売を終了する」</div>
+  </header>
+  <div class="pay-main">
+    <!-- 左: 集計 -->
+    <div class="pay-left">
+      <div class="pay-summary" style="border:none;padding:16px 14px;">
+        <div class="line"><span class="k">レジ内の合計</span><span class="v big" id="cash-total">¥0</span></div>
+        <div class="line"><span class="k">本日の売上</span><span class="v green" id="cash-sales">¥0</span></div>
+        <div class="line"><span class="k">本日の入金</span><span class="v" id="cash-open">未記録</span></div>
+        <div class="line total-line"><span class="k">照合</span><span class="v" id="cash-diff">-</span></div>
+      </div>
+      <div class="pay-actions" style="flex-direction:column;gap:6px;">
+        <button class="done-btn" id="cash-save">この内容で清算を記録する</button>
+        <button class="end-btn" id="cash-end">🏁 販売を終了する</button>
+        <button class="back-text" id="cash-back">販売に戻る</button>
+      </div>
+    </div>
+    <!-- 中: 金種 -->
+    <div class="pay-center">
+      <div class="denom-list" id="cash-denoms"></div>
+    </div>
+    <!-- 右: テンキー -->
+    <div class="pay-right">
+      <div class="keypad" id="cash-keypad"></div>
+      <div class="keypad-extra">
+        <button class="c-btn" id="cash-keypad-c">C</button>
+        <button class="ok-btn" id="cash-keypad-ok">✓ 確定 → 次</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 入金（釣銭準備・スタート画面から） ===== -->
+<div class="cash-screen" id="open-cash-screen" hidden>
+  <header class="pay-header">
+    <h2>💰 入金（釣銭準備）</h2>
+    <button class="pay-close" id="open-cash-close">×</button>
+  </header>
+  <div class="pay-main">
+    <div class="pay-left">
+      <div class="pay-summary" style="border:none;padding:16px 14px;">
+        <div class="line"><span class="k">入金する合計</span><span class="v big" id="open-cash-total">¥0</span></div>
+      </div>
+      <div class="pay-actions" style="flex-direction:column;gap:6px;">
+        <button class="done-btn" id="open-cash-save">この内容で入金を記録する</button>
+        <button class="back-text" id="open-cash-back">閉じる</button>
+      </div>
+    </div>
+    <div class="pay-center">
+      <div class="denom-list" id="open-cash-denoms"></div>
+    </div>
+    <div class="pay-right">
+      <div class="keypad" id="open-cash-keypad"></div>
+      <div class="keypad-extra">
+        <button class="c-btn" id="open-cash-keypad-c">C</button>
+        <button class="ok-btn" id="open-cash-keypad-ok">✓ 確定 → 次</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== QRオーバーレイ ===== -->
+<div class="qr-overlay" id="qr-overlay" hidden>
+  <div class="qr-card">
+    <div class="change-label">お釣り</div>
+    <div class="change-amount" id="qr-change">¥0</div>
+    <img id="qr-img" src="" alt="QRコード">
+    <p class="qr-text" id="qr-text"></p>
+    <button class="qr-btn" id="qr-close">閉じる</button>
+  </div>
+</div>
+
+<!-- ===== お釣りトースト ===== -->
+<div class="change-toast" id="change-toast" hidden>
+  <div class="inner">
+    <div class="label">お釣り</div>
+    <div class="amount" id="toast-change">¥0</div>
+    <div style="font-size:12px;color:#9ca3af;margin-top:6px;">お買い上げありがとうございます</div>
+  </div>
+</div>
+
+<!-- ===== ☰ メニューパネル ===== -->
+<div class="overlay" id="menu-overlay" hidden>
+  <div class="panel" style="max-width:400px;">
+    <div class="panel-header"><h2>☰ メニュー</h2><button class="panel-close" data-close="menu-overlay">×</button></div>
+    <div class="panel-body">
+      <button class="btn btn-gray" style="width:100%;margin-bottom:8px;" data-open="history">📋 本日の販売履歴</button>
+      <button class="btn btn-gray" style="width:100%;margin-bottom:8px;" data-open="records">📊 記録管理（商品別集計・Excel）</button>
+      <button class="btn btn-gray" style="width:100%;margin-bottom:8px;" data-open="menu-mng">📝 メニュー管理</button>
+      <button class="btn btn-gray" style="width:100%;margin-bottom:8px;" data-open="qr-mng">📱 QR設定</button>
+      <div style="padding:10px 2px;margin-bottom:8px;">
+        <div style="font-size:12px;color:#6b7280;margin-bottom:8px;">1画面の商品数</div>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;" id="grid-presets">
+          <button data-grid="15">15</button><button data-grid="20">20</button><button data-grid="25">25</button><button data-grid="30">30</button>
+        </div>
+      </div>
+      <button class="btn btn-gray" style="width:100%;margin-bottom:8px;" id="btn-fullscreen">⛶ 全画面切替</button>
+      <button class="btn btn-gray" style="width:100%;margin-bottom:16px;" id="btn-reload">🔄 再読み込み</button>
+      <button class="btn" style="width:100%;background:#1f2937;color:#fff;" id="btn-end-shift">🏁 販売を終了する（清算へ）</button>
+      <button style="width:100%;color:#9ca3af;font-size:13px;padding:10px;" data-close="menu-overlay">レジに戻る</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 販売履歴 ===== -->
+<div class="overlay" id="history" hidden>
+  <div class="panel">
+    <div class="panel-header"><h2>📋 本日の販売履歴</h2><button class="panel-close" data-close="history">×</button></div>
+    <div class="panel-body" id="history-body"></div>
+  </div>
+</div>
+
+<!-- ===== 記録管理 ===== -->
+<div class="overlay" id="records" hidden>
+  <div class="panel">
+    <div class="panel-header"><h2>📊 記録管理（本日分）</h2><button class="panel-close" data-close="records">×</button></div>
+    <div class="panel-body" id="records-body"></div>
+  </div>
+</div>
+
+<!-- ===== メニュー管理 ===== -->
+<div class="overlay" id="menu-mng" hidden>
+  <div class="panel">
+    <div class="panel-header"><h2>📝 メニュー管理</h2><button class="panel-close" data-close="menu-mng">×</button></div>
+    <div class="panel-body" id="menu-mng-body"></div>
+  </div>
+</div>
+
+<!-- ===== QR設定 ===== -->
+<div class="overlay" id="qr-mng" hidden>
+  <div class="panel">
+    <div class="panel-header"><h2>📱 LINEポイントQR設定</h2><button class="panel-close" data-close="qr-mng">×</button></div>
+    <div class="panel-body" id="qr-mng-body"></div>
+  </div>
+</div>
+
+<script src="js/app.js?v=1"></script>
+</body>
+</html>

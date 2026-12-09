@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#4A9BA8">
+  <title>📒 鳥とん 日次台帳</title>
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="css/register.css?v=1">
+  <script src="js/config.js?v=1"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head>
+<body class="ledger">
+<div class="ledger-wrap">
+  <div class="ledger-header">
+    <h1>📒 鳥とん 日次台帳</h1>
+    <div class="actions">
+      <button class="btn btn-primary" id="btn-reload" style="padding:10px 16px;font-size:14px;">🔄 読み込む</button>
+      <a href="./" class="btn btn-gray" style="padding:10px 16px;font-size:14px;text-decoration:none;color:#374151;">← レジへ</a>
+    </div>
+  </div>
+
+  <div class="info-box">
+    <div class="t">ℹ この台帳について</div>
+    <p>レジで販売を終了すると、その日の記録（売上・会計回数・商品個数）が自動でクラウドに保存されます。このページを開くだけで全期間の台帳が見られます。ファイルの受け渡しは不要です。</p>
+  </div>
+
+  <div class="range-box">
+    <div class="row">
+      <strong style="font-size:14px;">📅 期間指定</strong>
+      <input type="date" id="range-from">
+      <span style="color:#9ca3af;">〜</span>
+      <input type="date" id="range-to">
+      <button class="clear-btn" id="range-clear">期間をクリア</button>
+      <span style="font-size:12px;color:#6b7280;margin-left:auto;">対象 <span id="stat-days">0</span>日分</span>
+    </div>
+    <div class="stat-grid">
+      <div class="stat"><div class="k">期間の売上</div><div class="v green" id="stat-total">¥0</div></div>
+      <div class="stat"><div class="k">会計回数</div><div class="v" id="stat-count">0回</div></div>
+      <div class="stat"><div class="k">売上個数</div><div class="v" id="stat-items">0個</div></div>
+      <div class="stat"><div class="k">1日平均</div><div class="v" id="stat-avg">¥0</div></div>
+    </div>
+  </div>
+
+  <section id="monthly-section">
+    <h3 style="margin-bottom:10px;">📈 月別集計（どの時期が売れているか）</h3>
+    <div id="monthly-bars"></div>
+  </section>
+
+  <section style="margin-top:20px;">
+    <h3 style="margin-bottom:10px;">一日一日の記録</h3>
+    <table class="list" id="daily-table">
+      <thead><tr><th>日付</th><th class="num">売上金額</th><th class="num">会計回数</th><th class="num">売上個数</th></tr></thead>
+      <tbody id="daily-body"></tbody>
+    </table>
+    <button class="btn" style="width:100%;margin-top:12px;background:#16a34a;color:#fff;" id="btn-excel">
+      💾 台帳Excelで保存（日次＋月別の2シート）
+    </button>
+  </section>
+</div>
+<script src="js/ledger.js?v=1"></script>
+</body>
+</html>
