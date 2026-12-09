@@ -7,6 +7,19 @@ const yen = (n) => '¥' + Number(n || 0).toLocaleString();
 
 let allEntries = [];   // {date, total, count, items}
 let from = '', to = '';
+const selected = new Set(); // 削除選択中の日付
+
+// ある日付（ローカル時間）の会計を Supabase から削除
+async function deleteDays(dates) {
+  for (const d of dates) {
+    const [y, m, day] = d.split('-').map(Number);
+    const start = new Date(y, m - 1, day).toISOString();
+    const end = new Date(y, m - 1, day + 1).toISOString();
+    await SUPA.from('regi_sales_log').delete().gte('created_at', start).lt('created_at', end);
+  }
+  selected.clear();
+  await loadAll();
+}
 
 async function loadAll() {
   $('btn-reload').textContent = '読み込み中…';
@@ -33,6 +46,16 @@ async function loadAll() {
 
 function filtered() {
   return allEntries.filter(e => (!from || e.date >= from) && (!to || e.date <= to));
+}
+
+function updateDeleteButtons(es) {
+  const btn = $('btn-del-selected');
+  if (btn) {
+    btn.textContent = selected.size > 0
+      ? `🗑 選択した日付を削除（${selected.size}日）`
+      : '🗑 選択した日付を削除';
+    btn.disabled = selected.size === 0;
+  }
 }
 
 function render() {
@@ -65,18 +88,58 @@ function render() {
       <span class="sub">${v.days}日・${v.items}個</span>
     </div>`).join('') || '<p style="color:#9ca3af;font-size:13px;">データがありません</p>';
 
-  // 日次表
+  // 日次表（チェックボックス＋🗑付き）
   $('daily-body').innerHTML = es.map(e => `
     <tr>
+      <td style="width:32px;"><input type="checkbox" data-check="${e.date}" ${selected.has(e.date) ? 'checked' : ''}></td>
       <td style="font-weight:500;">${e.date}</td>
       <td class="num" style="font-weight:bold;color:#15803d;">${yen(e.total)}</td>
       <td class="num">${e.count}回</td>
       <td class="num">${e.items}個</td>
+      <td style="width:40px;"><button data-delday="${e.date}" title="${e.date}を削除" style="font-size:12px;padding:4px 8px;border-radius:8px;background:#f3f4f6;">🗑</button></td>
     </tr>`).join('') + (es.length ? `
     <tr style="border-top:2px solid #d1d5db;background:#f9fafb;font-weight:bold;">
-      <td>合計</td><td class="num" style="color:#15803d;">${yen(gT)}</td>
-      <td class="num">${gC}回</td><td class="num">${gI}個</td>
+      <td></td><td>合計</td><td class="num" style="color:#15803d;">${yen(gT)}</td>
+      <td class="num">${gC}回</td><td class="num">${gI}個</td><td></td>
     </tr>` : '');
+
+  // 削除系イベント配線
+  document.querySelectorAll('[data-check]').forEach(cb => cb.addEventListener('change', () => {
+    if (cb.checked) selected.add(cb.dataset.check);
+    else selected.delete(cb.dataset.check);
+    updateDeleteButtons(es);
+  }));
+  document.querySelectorAll('[data-delday]').forEach(b => b.addEventListener('click', async () => {
+    const d = b.dataset.delday;
+    const e = es.find(x => x.date === d);
+    if (!confirm(`${d} の記録（${e.count}件・${yen(e.total)}）を削除しますか？`)) return;
+    await deleteDays([d]);
+  }));
+
+  // 削除ボタンの生成（初回のみDOMに追加）
+  if (!$('delete-controls')) {
+    const div = document.createElement('div');
+    div.id = 'delete-controls';
+    div.style.cssText = 'display:flex;gap:8px;margin-top:10px;';
+    div.innerHTML = `
+      <button id="btn-del-selected" class="btn" style="flex:1;background:#f3f4f6;color:#374151;font-size:13px;">🗑 選択した日付を削除</button>
+      <button id="btn-del-all" class="btn" style="flex:1;background:#fef2f2;color:#dc2626;border:1px solid #fecaca;font-size:13px;">🗑 すべての記録を削除</button>`;
+    $('btn-excel').before(div);
+    $('btn-del-selected').addEventListener('click', async () => {
+      if (selected.size === 0) { alert('日付にチェックを入れてください'); return; }
+      const days = [...selected];
+      if (!confirm(`選択した ${days.length}日分（${days.join('、')}）の記録を削除しますか？`)) return;
+      await deleteDays(days);
+    });
+    $('btn-del-all').addEventListener('click', async () => {
+      if (!confirm(`【注意】クラウドに保存されている全ての会計記録（${allEntries.length}日分）を削除します。\n本当に削除してもよろしいですか？`)) return;
+      if (!confirm('本当に全削除しますか？この操作は取り消せません。')) return;
+      await SUPA.from('regi_sales_log').delete().gte('id', 0);
+      selected.clear();
+      await loadAll();
+    });
+  }
+  updateDeleteButtons(es);
 
   // Excel出力ボタン
   $('btn-excel').onclick = () => {
