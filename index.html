@@ -18,8 +18,20 @@
 </head>
 <body>
 
+<!-- ===== ロック画面（合言葉） ===== -->
+<div id="lock-screen">
+  <div class="start-card">
+    <h1>🍗 鳥とん レジ</h1>
+    <p class="sub">合言葉を入力してください</p>
+    <input id="pw-input" type="password" placeholder="← ここに合言葉を入力" autofocus
+      style="width:100%;padding:15px;font-size:19px;text-align:center;border:2px solid #9ca3af;background:#f9fafb;border-radius:12px;margin-bottom:10px;">
+    <p id="pw-error" style="color:#dc2626;font-size:13px;text-align:center;margin-bottom:10px;" hidden></p>
+    <button id="unlock-btn" class="btn btn-orange" style="width:100%;font-size:17px;padding:14px;">開く</button>
+  </div>
+</div>
+
 <!-- ===== スタート画面 ===== -->
-<div id="start-screen">
+<div id="start-screen" hidden>
   <div class="start-card">
     <h1>🍗 鳥とん レジ</h1>
     <p class="sub">本日の販売を開始します</p>
@@ -28,10 +40,10 @@
       ⛶ 全画面で使う
     </button>
     <div class="start-tools">
-      <button class="cash-btn" data-open="cash-open">💰<br>入金（釣銭準備）</button>
-      <button data-open="menu-mng">📝<br>メニュー管理</button>
-      <button data-open="records">📊<br>記録管理</button>
-      <button data-open="qr-mng">📱<br>QR設定</button>
+      <button class="cash-btn" data-unlock="cash-open">💰<br>入金（釣銭準備）</button>
+      <button data-unlock="menu-mng">📝<br>メニュー管理</button>
+      <button data-unlock="records">📊<br>記録管理</button>
+      <button data-unlock="qr-mng">📱<br>QR設定</button>
     </div>
   </div>
 </div>
@@ -250,6 +262,7 @@
   </div>
 </div>
 
-<script src="js/app.js?v=1"></script>
+<script src="js/api.js?v=1"></script>
+<script src="js/app.js?v=2"></script>
 </body>
 </html>

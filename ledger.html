@@ -7,8 +7,6 @@
   <title>📒 鳥とん 日次台帳</title>
   <link rel="icon" href="icon-192.png">
   <link rel="stylesheet" href="css/register.css?v=1">
-  <script src="js/config.js?v=1"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
 <body class="ledger">
@@ -21,6 +19,17 @@
     </div>
   </div>
 
+  <!-- 合言葉ゲート -->
+  <div id="ledger-gate" style="max-width:400px;margin:60px auto;background:#fff;border-radius:20px;padding:32px;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.08);">
+    <div style="font-size:28px;margin-bottom:4px;">🔒</div>
+    <p style="color:#6b7280;font-size:13px;margin-bottom:20px;">この台帳は保護されています。<br>合言葉を入力してください。</p>
+    <input id="ledger-pw-input" type="password" placeholder="← ここに合言葉を入力" autofocus
+      style="width:100%;padding:15px;font-size:19px;text-align:center;border:2px solid #9ca3af;background:#f9fafb;border-radius:12px;margin-bottom:10px;">
+    <p id="ledger-pw-error" style="color:#dc2626;font-size:13px;text-align:center;margin-bottom:10px;" hidden></p>
+    <button id="ledger-pw-btn" class="btn btn-primary" style="width:100%;font-size:17px;padding:14px;">開く</button>
+  </div>
+
+  <div id="ledger-main" hidden>
   <div class="info-box">
     <div class="t">ℹ この台帳について</div>
     <p>レジで販売を終了すると、その日の記録（売上・会計回数・商品個数）が自動でクラウドに保存されます。このページを開くだけで全期間の台帳が見られます。ファイルの受け渡しは不要です。</p>
@@ -58,7 +67,10 @@
       💾 台帳Excelで保存（日次＋月別の2シート）
     </button>
   </section>
+  </div><!-- /ledger-main -->
 </div>
-<script src="js/ledger.js?v=2"></script>
+<script src="js/config.js?v=1"></script>
+<script src="js/api.js?v=1"></script>
+<script src="js/ledger.js?v=3"></script>
 </body>
 </html>

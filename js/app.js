@@ -1,28 +1,27 @@
 'use strict';
 /* ============================================================
-   鳥とん レジ（タブレット単体版）
-   静的HTML + Supabase。PC不要・タブレットのブラウザで完結。
+   鳥とん レジ（タブレット単体版・合言葉ロックつき）
+   静的HTML + Supabaseエッジ関数。全データ操作はcallRegi経由。
    ============================================================ */
 
-const SUPA = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
 const $ = (id) => document.getElementById(id);
 const yen = (n) => '¥' + Number(n || 0).toLocaleString();
 const DENOMS = [10000, 5000, 2000, 1000, 500, 100, 50, 10, 5, 1];
 const KEYS = ['7','8','9','4','5','6','1','2','3','00','0','⌫'];
 
-/* ── 状態 ── */
 const S = {
+  unlocked: false,
   shift: false,
   menu: [], cats: [], qr: [],
-  cart: {},                     // key -> {name, price, qty}
+  cart: {},
   pay: 0, payMode: 'denom',
   grid: Number(localStorage.getItem('toriton_grid')) || 20,
-  denomSel: 10000,              // 会計・清算の選択中金種
   cashCounts: {}, cashSel: 10000,
   openCounts: {}, openSel: 10000,
   todaySales: { total: 0, count: 0 },
   todayOpen: null,
   salesVisible: false,
+  pwChecking: false,
 };
 
 const GRID_STYLE = {
@@ -32,58 +31,85 @@ const GRID_STYLE = {
   30: { cols: 6, card: 'card-h-16' },
 };
 
-/* ── Supabaseアクセス ── */
-async function loadMenu() {
-  const { data, error } = await SUPA.from('regi_menu_items').select('*').order('sort_no').order('id');
-  if (!error) S.menu = data || [];
-}
-async function loadCats() {
-  const { data, error } = await SUPA.from('regi_categories').select('*').order('sort_no').order('id');
-  if (!error) S.cats = data || [];
-}
-async function loadQr() {
-  const { data, error } = await SUPA.from('regi_qr_settings').select('*').order('sort_no').order('min_amount');
-  if (!error) S.qr = data || [];
-}
+/* ── データ読み込み（全てエッジ関数経由） ── */
 function startOfToday() {
   const d = new Date();
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).toISOString();
 }
+async function loadMaster() {
+  const d = await callRegi('menu_list');
+  S.menu = d.menu; S.cats = d.cats;
+}
+async function loadQr() {
+  const d = await callRegi('qr_list');
+  S.qr = d.qr;
+}
 async function loadTodaySales() {
-  const { data, error } = await SUPA.from('regi_sales_log')
-    .select('id,total,created_at').gte('created_at', startOfToday());
-  if (error) return;
-  const rows = data || [];
+  const d = await callRegi('sales_today', { start: startOfToday() });
+  const rows = d.sales;
   S.todaySales = { total: rows.reduce((s, r) => s + r.total, 0), count: rows.length };
   renderSales();
 }
 async function loadTodayOpen() {
-  const { data, error } = await SUPA.from('regi_cash_counts')
-    .select('type,total,counts').eq('type', 'open').gte('created_at', startOfToday())
-    .order('created_at', { ascending: false }).limit(1);
-  S.todayOpen = !error && data && data.length ? data[0].total : null;
+  const d = await callRegi('cash_today_open', { start: startOfToday() });
+  S.todayOpen = d.open;
 }
 
 /* ── 画面切替 ── */
 function show(id) { $(id).hidden = false; }
 function hide(id) { $(id).hidden = true; }
 function showScreen() {
-  $('start-screen').hidden = S.shift;
-  $('register-screen').hidden = !S.shift;
+  const locked = !S.unlocked;
+  $('lock-screen').hidden = !locked;
+  $('start-screen').hidden = locked || S.shift;
+  $('register-screen').hidden = locked || !S.shift;
 }
 
-/* ── スタート画面 ── */
+/* ── ロック解除 ── */
+async function unlock(target) {
+  if (S.pwChecking) return;
+  const pw = $('pw-input').value;
+  if (!pw.trim()) { $('pw-error').textContent = '合言葉を入力してください'; return; }
+  S.pwChecking = true;
+  $('pw-error').textContent = '';
+  $('unlock-btn').textContent = '確認中…';
+  try {
+    const ok = await pingPw(pw);
+    if (ok) {
+      setPw(pw);
+      S.unlocked = true;
+      $('pw-input').value = '';
+      showScreen();
+      refreshAll();
+      if (target === 'register') startShift();
+      else if (target === 'cash-open') openOpenCash();
+      else if (target) show(target), openPanel(target);
+    } else {
+      $('pw-error').textContent = '合言葉が違います';
+    }
+  } catch {
+    $('pw-error').textContent = 'サーバーに繋がりませんでした';
+  } finally {
+    S.pwChecking = false;
+    $('unlock-btn').textContent = '開く';
+  }
+}
+async function openPanel(id) {
+  if (id === 'history') openHistory();
+  else if (id === 'records') openRecords();
+  else if (id === 'menu-mng') openMenuMng();
+  else if (id === 'qr-mng') openQrMng();
+}
+
+/* ── セッション ── */
 function startShift() {
   S.shift = true;
   sessionStorage.setItem('toriton_shift', '1');
   showScreen(); refreshAll();
 }
 async function finishShift() {
-  // 清算を記録してセッション終了
   const total = cashTotal(S.cashCounts);
-  if (total > 0) {
-    await SUPA.from('regi_cash_counts').insert({ type: 'close', total, counts: S.cashCounts });
-  }
+  if (total > 0) await callRegi('cash_add', { type: 'close', total, counts: S.cashCounts });
   sessionStorage.removeItem('toriton_shift');
   S.shift = false; S.cart = {}; S.cashCounts = {};
   hide('cash-screen');
@@ -94,10 +120,14 @@ function toggleFullscreen() {
   else document.documentElement.requestFullscreen().catch(() => alert('全画面にできませんでした'));
 }
 
-/* ── レジ本体描画 ── */
+/* ── 描画 ── */
 async function refreshAll() {
-  await Promise.all([loadMenu(), loadCats(), loadQr(), loadTodaySales(), loadTodayOpen()]);
-  renderMenuGrid(); renderCart(); renderGridPresets();
+  try {
+    await Promise.all([loadMaster(), loadQr(), loadTodaySales(), loadTodayOpen()]);
+    renderMenuGrid(); renderCart(); renderGridPresets();
+  } catch (e) {
+    if (e.message === 'AUTH') { S.unlocked = false; showScreen(); }
+  }
 }
 function renderSales() {
   $('sales-amount').textContent = yen(S.todaySales.total);
@@ -156,8 +186,7 @@ function renderCart() {
       </div>`).join('');
   box.querySelectorAll('[data-dec]').forEach(b => b.addEventListener('click', () => changeQty(b.dataset.dec, -1)));
   box.querySelectorAll('[data-inc]').forEach(b => b.addEventListener('click', () => changeQty(b.dataset.inc, +1)));
-  const total = cartTotal();
-  $('cart-total').textContent = yen(total);
+  $('cart-total').textContent = yen(cartTotal());
   $('btn-checkout').disabled = items.length === 0;
 }
 function addToCart(m) {
@@ -179,7 +208,6 @@ function clearCart() {
   if (Object.keys(S.cart).length === 0) return;
   if (confirm('カートを空にしますか？')) { S.cart = {}; renderCart(); renderMenuGrid(); }
 }
-
 function renderGridPresets() {
   $('grid-presets').querySelectorAll('button').forEach(b => {
     b.style.cssText = Number(b.dataset.grid) === S.grid
@@ -188,15 +216,14 @@ function renderGridPresets() {
   });
 }
 
-/* ── お会計（全画面・3カラム） ── */
+/* ── お会計 ── */
 function openCheckout() {
   if (Object.keys(S.cart).length === 0) return;
-  S.pay = 0; S.payMode = 'denom'; S.denomSel = 10000;
+  S.pay = 0; S.payMode = 'denom';
   renderCheckout();
   show('checkout-screen');
 }
 function closeCheckout() { hide('checkout-screen'); }
-
 function renderCheckout() {
   const items = Object.values(S.cart);
   $('pay-items').innerHTML = items.map(c =>
@@ -216,14 +243,13 @@ function renderCheckout() {
   }
   $('checkout-done').disabled = S.pay <= 0 || change < 0;
 
-  // 中央: モード別
   const center = $('pay-center');
   if (S.payMode === 'denom') {
     center.innerHTML = `
       <div class="denom-keys">
-        ${[10000,500,5,5000,100,1,2000,50,null,1000,10,'CLEAR'].map((d, i) =>
+        ${[10000,500,5,5000,100,1,2000,50,null,1000,10,'CLEAR'].map((d) =>
           d === null ? '<div></div>' :
-          `<button class="${d === 'CLEAR' ? 'clear-key' : d === 'EXACT' ? 'exact-key' : ''}" data-denom="${d}">${d === 'CLEAR' ? 'CLEAR' : d === 'EXACT' ? 'ピッタリ' : d.toLocaleString()}</button>`
+          `<button class="${d === 'CLEAR' ? 'clear-key' : ''}" data-denom="${d}">${d === 'CLEAR' ? 'CLEAR' : d.toLocaleString()}</button>`
         ).join('')}
       </div>`;
   } else {
@@ -233,19 +259,9 @@ function renderCheckout() {
       </div>
       <div class="keypad-extra"><button class="exact-btn" id="pay-exact">ピッタリ</button></div>`;
   }
-  // テンキー（右）は額面モードでは額面テンキー、数字モードでは数字
   const kp = $('pay-keypad');
-  if (S.payMode === 'denom') {
-    // 右側も額面（加算）…中央と同じ物を置くと操作が楽: 中央は縦の金種リストに近い形にしたいが
-    // 仕様: 中央=額面グリッド / 右=選択中金種テンキー(清算と共通化のため)
-    kp.innerHTML = KEYS.map(k => `<button class="${k === '⌫' ? 'back-key' : ''}" data-key="${k}">${k}</button>`).join('');
-    $('pay-keypad-ok').hidden = false;
-    // 額面モードでは右テンキーを額面加算にする代わりに、預かり加算は中央で行う
-  } else {
-    kp.innerHTML = KEYS.map(k => `<button class="${k === '⌫' ? 'back-key' : ''}" data-key="${k}">${k}</button>`).join('');
-  }
+  kp.innerHTML = KEYS.map(k => `<button class="${k === '⌫' ? 'back-key' : ''}" data-key="${k}">${k}</button>`).join('');
 
-  // イベント
   center.querySelectorAll('[data-denom]').forEach(b => b.addEventListener('click', () => {
     const d = b.dataset.denom;
     if (d === 'CLEAR') S.pay = 0;
@@ -256,7 +272,7 @@ function renderCheckout() {
     S.pay = applyKey(S.pay, b.dataset.key);
     renderCheckout();
   }));
-  const exact = center.querySelector('#pay-exact') || document.querySelector('#pay-exact');
+  const exact = center.querySelector('#pay-exact');
   if (exact) exact.addEventListener('click', () => { S.pay = cartTotal(); renderCheckout(); });
   kp.querySelectorAll('[data-key]').forEach(b => b.addEventListener('click', () => {
     S.pay = applyKey(S.pay, b.dataset.key);
@@ -279,12 +295,13 @@ async function completeSale() {
   const change = S.pay - total;
   if (S.pay <= 0 || change < 0) return;
   const items = Object.values(S.cart).map(c => ({ name: c.name, price: c.price, qty: c.qty }));
-  const { error } = await SUPA.from('regi_sales_log').insert({
-    items, total, payment: S.pay, change,
-  });
-  if (error) { alert('会計の記録に失敗しました: ' + error.message); return; }
+  try {
+    await callRegi('sale_add', { items, total, payment: S.pay, change });
+  } catch (e) {
+    alert(e.message === 'AUTH' ? '認証が切れました。画面を再読み込みしてください' : '会計の記録に失敗しました: ' + e.message);
+    return;
+  }
   closeCheckout();
-  // QR（金額帯に合致 & 画像あり）
   const match = S.qr.find(q => total >= q.min_amount && (q.max_amount === null || total < q.max_amount) && q.image_data);
   if (match) {
     $('qr-change').textContent = yen(change);
@@ -300,7 +317,7 @@ async function completeSale() {
   loadTodaySales();
 }
 
-/* ── 清算・入金（共通パーツ） ── */
+/* ── 清算・入金 ── */
 function cashTotal(counts) {
   return DENOMS.reduce((s, d) => s + d * (counts[d] || 0), 0);
 }
@@ -323,8 +340,6 @@ function renderKeypad(elId, counts, sel, onChange) {
     onChange();
   }));
 }
-
-/* 清算 */
 function openCashScreen() {
   S.cashCounts = {}; S.cashSel = 10000;
   renderCashScreen();
@@ -350,12 +365,11 @@ function renderCashScreen() {
 async function saveCashRecord() {
   const total = cashTotal(S.cashCounts);
   if (total === 0) { alert('0円では記録できません'); return; }
-  const { error } = await SUPA.from('regi_cash_counts').insert({ type: 'close', total, counts: S.cashCounts });
-  if (error) alert('記録に失敗しました: ' + error.message);
-  else alert('清算を記録しました');
+  try {
+    await callRegi('cash_add', { type: 'close', total, counts: S.cashCounts });
+    alert('清算を記録しました');
+  } catch (e) { alert('記録に失敗しました: ' + e.message); }
 }
-
-/* 入金 */
 function openOpenCash() {
   S.openCounts = {}; S.openSel = 10000;
   renderOpenCash();
@@ -369,21 +383,23 @@ function renderOpenCash() {
 async function saveOpenCash() {
   const total = cashTotal(S.openCounts);
   if (total === 0) { alert('0円では記録できません'); return; }
-  const { error } = await SUPA.from('regi_cash_counts').insert({ type: 'open', total, counts: S.openCounts });
-  if (error) { alert('記録に失敗しました: ' + error.message); return; }
-  alert('入金（釣銭準備）を記録しました');
-  hide('open-cash-screen');
-  loadTodayOpen();
+  try {
+    await callRegi('cash_add', { type: 'open', total, counts: S.openCounts });
+    alert('入金（釣銭準備）を記録しました');
+    hide('open-cash-screen');
+    loadTodayOpen();
+  } catch (e) { alert('記録に失敗しました: ' + e.message); }
 }
 
 /* ── 販売履歴 ── */
 async function openHistory() {
   const body = $('history-body');
   body.innerHTML = '<p style="color:#9ca3af;text-align:center;padding:32px 0;">読み込み中…</p>';
-  const { data, error } = await SUPA.from('regi_sales_log').select('*')
-    .gte('created_at', startOfToday()).order('created_at', { ascending: false });
-  if (error) { body.innerHTML = '<p style="color:#dc2626;">取得に失敗しました</p>'; return; }
-  if (!data || data.length === 0) {
+  let data;
+  try {
+    data = (await callRegi('sales_today', { start: startOfToday(), desc: true })).sales;
+  } catch (e) { body.innerHTML = '<p style="color:#dc2626;">取得に失敗しました</p>'; return; }
+  if (data.length === 0) {
     body.innerHTML = '<p style="color:#9ca3af;text-align:center;padding:32px 0;">本日の会計はまだありません</p>';
     return;
   }
@@ -411,13 +427,12 @@ async function openHistory() {
     </button>`;
   body.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
     if (!confirm('この会計を削除しますか？')) return;
-    await SUPA.from('regi_sales_log').delete().eq('id', Number(b.dataset.del));
+    await callRegi('sale_delete', { id: Number(b.dataset.del) });
     openHistory(); loadTodaySales();
   }));
   $('del-all-sales').addEventListener('click', async () => {
     if (!confirm(`本日の会計記録を ${data.length}件（${yen(total)}）すべて削除します。\n本当に削除してもよろしいですか？`)) return;
-    await SUPA.from('regi_sales_log').gte('created_at', startOfToday()).then(r => {}); // noop guard
-    await SUPA.from('regi_sales_log').delete().gte('created_at', startOfToday());
+    await callRegi('sales_delete_all_today', { start: startOfToday() });
     openHistory(); loadTodaySales();
   });
 }
@@ -430,14 +445,18 @@ const gramsOf = (name) => {
   if (g) return parseFloat(g[1]);
   return 500;
 };
+function todayStr() { return new Date().toISOString().slice(0, 10); }
 async function openRecords() {
   const body = $('records-body');
   body.innerHTML = '<p style="color:#9ca3af;text-align:center;padding:32px 0;">読み込み中…</p>';
-  const { data, error } = await SUPA.from('regi_sales_log').select('*')
-    .gte('created_at', startOfToday()).order('created_at', { ascending: true });
-  if (error) { body.innerHTML = '<p style="color:#dc2626;">取得に失敗しました</p>'; return; }
-  const sales = data || [];
-  // 商品別集計（メニュー順）
+  let sales;
+  try {
+    sales = (await callRegi('sales_today', { start: startOfToday() })).sales;
+  } catch (e) { body.innerHTML = '<p style="color:#dc2626;">取得に失敗しました</p>'; return; }
+  if (sales.length === 0) {
+    body.innerHTML = '<p style="color:#9ca3af;text-align:center;padding:32px 0;">本日の会計はまだありません</p>';
+    return;
+  }
   const m = new Map();
   for (const s of sales) for (const it of (s.items || [])) {
     const c = m.get(it.name) || { qty: 0 };
@@ -449,7 +468,6 @@ async function openRecords() {
   let grams = 0, found = false;
   for (const it of sorted) if (it.name.includes('手羽先')) { grams += gramsOf(it.name) * it.qty; found = true; }
   const teba = found ? Math.round((grams / 500) * 10) / 10 : null;
-  // 行（手羽先総数行の挿入）
   const rows = []; let pending = false;
   for (const it of sorted) {
     rows.push({ name: it.name, qty: it.qty });
@@ -459,10 +477,6 @@ async function openRecords() {
   if (pending && teba !== null) rows.push({ name: '手羽先総数（500g換算）', qty: teba, total: true });
   const total = sales.reduce((s, r) => s + r.total, 0);
 
-  if (sales.length === 0) {
-    body.innerHTML = '<p style="color:#9ca3af;text-align:center;padding:32px 0;">本日の会計はまだありません</p>';
-    return;
-  }
   body.innerHTML = `
     <div style="background:#f0fdf4;border-radius:12px;padding:12px 16px;margin-bottom:14px;display:flex;justify-content:space-between;">
       <span style="font-size:13px;color:#6b7280;">本日 ${sales.length}件</span>
@@ -476,8 +490,8 @@ async function openRecords() {
         <td class="num" style="${r.total ? 'font-weight:bold;color:#c2410c;' : ''}">${r.qty}</td></tr>`).join('')}
     </table>
     <h3>💾 Excelで保存</h3>
-    <p style="font-size:12px;color:#9ca3af;margin-bottom:10px;">その日の分だけを1ファイルにまとめます。販売を終了すると同じものが作られます。</p>
-    <button class="btn" style="width:100%;background:#16a34a;color:#fff;padding:14px;margin-bottom:10px;" id="btn-excel">
+    <p style="font-size:12px;color:#9ca3af;margin-bottom:10px;">その日の分だけを1ファイルにまとめます。</p>
+    <button class="btn" style="width:100%;background:#16a34a;color:#fff;padding:14px;" id="btn-excel">
       📊 Excelで保存（toriton_売り上げ総数_日付.xlsx）
     </button>`;
   $('btn-excel').addEventListener('click', () => {
@@ -491,12 +505,11 @@ async function openRecords() {
     XLSX.writeFile(wb, `toriton_売り上げ総数_${todayStr()}.xlsx`);
   });
 }
-function todayStr() { return new Date().toISOString().slice(0, 10); }
 
 /* ── メニュー管理 ── */
 async function openMenuMng() {
   const body = $('menu-mng-body');
-  await Promise.all([loadMenu(), loadCats()]);
+  await loadMaster();
   body.innerHTML = `
     <h3>品目の編集</h3>
     ${S.menu.map(m => `
@@ -523,18 +536,18 @@ async function openMenuMng() {
   body.querySelectorAll('[data-price]').forEach(inp => inp.addEventListener('change', async () => {
     const v = Number(inp.value);
     if (isNaN(v) || v < 0) { alert('0以上の数値で'); return; }
-    await SUPA.from('regi_menu_items').update({ price: v }).eq('id', Number(inp.dataset.price));
+    await callRegi('menu_update', { id: Number(inp.dataset.price), price: v });
     openMenuMng();
   }));
   body.querySelectorAll('[data-avail]').forEach(b => b.addEventListener('click', async () => {
     const m = S.menu.find(x => x.id === Number(b.dataset.avail));
-    await SUPA.from('regi_menu_items').update({ available: !m.available }).eq('id', m.id);
+    await callRegi('menu_update', { id: m.id, available: !m.available });
     openMenuMng();
   }));
   body.querySelectorAll('[data-del-menu]').forEach(b => b.addEventListener('click', async () => {
     const m = S.menu.find(x => x.id === Number(b.dataset.delMenu));
     if (!confirm(`「${m.name}」を削除しますか？`)) return;
-    await SUPA.from('regi_menu_items').delete().eq('id', m.id);
+    await callRegi('menu_delete', { id: m.id });
     openMenuMng(); renderMenuGrid();
   }));
   $('btn-add-menu').addEventListener('click', async () => {
@@ -543,18 +556,16 @@ async function openMenuMng() {
     if (!name) { alert('品名を入力'); return; }
     if (isNaN(price) || price < 0) { alert('価格は0以上'); return; }
     const sort = $('new-sort').value ? Number($('new-sort').value) : 999;
-    const { error } = await SUPA.from('regi_menu_items').insert({
-      category: $('new-cat').value, name, price, sort_no: sort,
-    });
-    if (error) { alert(error.message.includes('duplicate') ? '同じ品名が既にあります' : '追加に失敗: ' + error.message); return; }
+    const r = await callRegi('menu_add', { category: $('new-cat').value, name, price, sort_no: sort });
+    if (r.error) { alert(r.error.includes('duplicate') ? '同じ品名が既にあります' : '追加に失敗: ' + r.error); return; }
     openMenuMng(); renderMenuGrid();
   });
   $('btn-add-cat').addEventListener('click', async () => {
     const name = $('new-category').value.trim();
     if (!name) { alert('カテゴリ名を入力'); return; }
     const last = S.cats.length ? Math.max(...S.cats.map(c => c.sort_no)) : 0;
-    const { error } = await SUPA.from('regi_categories').insert({ name, sort_no: last + 1 });
-    if (error) { alert('追加に失敗: ' + error.message); return; }
+    const r = await callRegi('cat_add', { name, sort_no: last + 1 });
+    if (r.error) { alert('追加に失敗: ' + r.error); return; }
     openMenuMng();
   });
 }
@@ -602,11 +613,11 @@ async function openQrMng() {
     };
     r.readAsDataURL(f);
   });
-  body.querySelectorAll('[data-img]').forEach(inp => inp.addEventListener('change', async (e) => {
+  body.querySelectorAll('[data-img]').forEach(inp => inp.addEventListener('change', (e) => {
     const f = e.target.files[0]; if (!f) return;
     const r = new FileReader();
     r.onload = async () => {
-      await SUPA.from('regi_qr_settings').update({ image_data: String(r.result) }).eq('id', Number(inp.dataset.img));
+      await callRegi('qr_update', { id: Number(inp.dataset.img), image_data: String(r.result) });
       openQrMng();
     };
     r.readAsDataURL(f);
@@ -614,7 +625,7 @@ async function openQrMng() {
   body.querySelectorAll('[data-del-qr]').forEach(b => b.addEventListener('click', async () => {
     const q = S.qr.find(x => x.id === Number(b.dataset.delQr));
     if (!confirm(`「${q.label}」を削除しますか？`)) return;
-    await SUPA.from('regi_qr_settings').delete().eq('id', q.id);
+    await callRegi('qr_delete', { id: q.id });
     openQrMng();
   }));
   $('btn-add-qr').addEventListener('click', async () => {
@@ -627,10 +638,8 @@ async function openQrMng() {
     const max = maxRaw === '' ? null : Number(maxRaw);
     if (max !== null && max <= min) { alert('上限は下限より大きく'); return; }
     const sort = $('qr-sort').value ? Number($('qr-sort').value) : 999;
-    const { error } = await SUPA.from('regi_qr_settings').insert({
-      label, min_amount: min, max_amount: max, image_data: qrImageData, sort_no: sort,
-    });
-    if (error) { alert('追加に失敗: ' + error.message); return; }
+    const r = await callRegi('qr_add', { label, min_amount: min, max_amount: max, image_data: qrImageData, sort_no: sort });
+    if (r.error) { alert('追加に失敗: ' + r.error); return; }
     openQrMng();
   });
 }
@@ -640,11 +649,17 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-/* ── イベント配線 ── */
+/* ── 起動 ── */
 document.addEventListener('DOMContentLoaded', () => {
-  // セッション復帰
-  if (sessionStorage.getItem('toriton_shift') === '1') { S.shift = true; }
+  if (getPw()) S.unlocked = true;
+  if (sessionStorage.getItem('toriton_shift') === '1') S.shift = true;
   showScreen();
+  if (S.unlocked) refreshAll();
+
+  $('unlock-btn').addEventListener('click', () => unlock('register'));
+  $('pw-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') unlock('register'); });
+  document.querySelectorAll('[data-unlock]').forEach(b =>
+    b.addEventListener('click', () => unlock(b.dataset.unlock)));
 
   $('btn-start-shift').addEventListener('click', startShift);
   $('btn-start-fullscreen').addEventListener('click', toggleFullscreen);
@@ -661,11 +676,8 @@ document.addEventListener('DOMContentLoaded', () => {
   $('checkout-done').addEventListener('click', completeSale);
   $('mode-denom').addEventListener('click', () => { S.payMode = 'denom'; S.pay = 0; renderCheckout(); });
   $('mode-keypad').addEventListener('click', () => { S.payMode = 'keypad'; S.pay = 0; renderCheckout(); });
-  $('pay-keypad-c').addEventListener('click', () => {
-    if (S.payMode === 'denom') S.pay = 0; else S.pay = 0;
-    renderCheckout();
-  });
-  $('pay-keypad-ok').hidden = true; // 会計では「確定→次」は清算専用
+  $('pay-keypad-c').addEventListener('click', () => { S.pay = 0; renderCheckout(); });
+  $('pay-keypad-ok').hidden = true;
 
   $('qr-close').addEventListener('click', () => hide('qr-overlay'));
 
@@ -686,25 +698,16 @@ document.addEventListener('DOMContentLoaded', () => {
     if (i < DENOMS.length - 1) { S.openSel = DENOMS[i + 1]; renderOpenCash(); }
   });
 
-  // 汎用: data-open / data-close
   document.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => {
-    const id = b.dataset.open;
     hide('menu-overlay');
-    if (id === 'history') openHistory();
-    else if (id === 'records') openRecords();
-    else if (id === 'menu-mng') openMenuMng();
-    else if (id === 'qr-mng') openQrMng();
-    else if (id === 'cash-open') openOpenCash();
-    show(id);
+    openPanel(b.dataset.open);
+    show(b.dataset.open);
   }));
   document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => hide(b.dataset.close)));
 
-  // 商品数プリセット
   $('grid-presets').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
     S.grid = Number(b.dataset.grid);
     localStorage.setItem('toriton_grid', String(S.grid));
     renderGridPresets(); renderMenuGrid();
   }));
-
-  refreshAll();
 });

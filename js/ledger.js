@@ -1,47 +1,65 @@
 'use strict';
-/* 日次台帳（Supabaseのregi_sales_logから直接集計・PC・タブレットどこでも開ける） */
+/* 日次台帳（合言葉ゲート＋エッジ関数経由でSupabaseのデータにアクセス） */
 
-const SUPA = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
 const $ = (id) => document.getElementById(id);
 const yen = (n) => '¥' + Number(n || 0).toLocaleString();
 
-let allEntries = [];   // {date, total, count, items}
+let allEntries = [];
 let from = '', to = '';
-const selected = new Set(); // 削除選択中の日付
+const selected = new Set();
+let authed = false;
 
-// ある日付（ローカル時間）の会計を Supabase から削除
-async function deleteDays(dates) {
-  for (const d of dates) {
-    const [y, m, day] = d.split('-').map(Number);
-    const start = new Date(y, m - 1, day).toISOString();
-    const end = new Date(y, m - 1, day + 1).toISOString();
-    await SUPA.from('regi_sales_log').delete().gte('created_at', start).lt('created_at', end);
+/* ── 合言葉ゲート ── */
+async function tryAuth() {
+  const pw = $('ledger-pw-input').value;
+  if (!pw.trim()) { $('ledger-pw-error').textContent = '合言葉を入力してください'; return; }
+  $('ledger-pw-error').textContent = '';
+  $('ledger-pw-btn').textContent = '確認中…';
+  try {
+    const ok = await pingPw(pw);
+    if (ok) {
+      setPw(pw);
+      authed = true;
+      $('ledger-gate').hidden = true;
+      $('ledger-main').hidden = false;
+      loadAll();
+    } else {
+      $('ledger-pw-error').textContent = '合言葉が違います';
+    }
+  } catch {
+    $('ledger-pw-error').textContent = 'サーバーに繋がりませんでした';
+  } finally {
+    $('ledger-pw-btn').textContent = '開く';
   }
-  selected.clear();
-  await loadAll();
 }
 
+/* ── データ読み込み ── */
 async function loadAll() {
   $('btn-reload').textContent = '読み込み中…';
-  const { data, error } = await SUPA.from('regi_sales_log')
-    .select('total, items, created_at').order('created_at', { ascending: true });
-  $('btn-reload').textContent = '🔄 読み込む';
-  if (error) { alert('読み込みに失敗しました: ' + error.message); return; }
-
-  // 日付ごとに集計
-  const m = new Map();
-  for (const r of data || []) {
-    const d = new Date(r.created_at);
-    const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const cur = m.get(date) || { total: 0, count: 0, items: 0 };
-    cur.total += r.total;
-    cur.count += 1;
-    // 売上個数（手羽先総数換算行は存在しない生データなのでそのまま合計）
-    for (const it of (r.items || [])) cur.items += it.qty;
-    m.set(date, cur);
+  try {
+    const { sales } = await callRegi('sales_all');
+    const m = new Map();
+    for (const r of sales) {
+      const d = new Date(r.created_at);
+      const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const cur = m.get(date) || { total: 0, count: 0, items: 0 };
+      cur.total += r.total; cur.count += 1;
+      for (const it of (r.items || [])) cur.items += it.qty;
+      m.set(date, cur);
+    }
+    allEntries = [...m.entries()].map(([date, v]) => ({ date, ...v })).sort((a, b) => a.date.localeCompare(b.date));
+    render();
+  } catch (e) {
+    if (e.message === 'AUTH') {
+      authed = false;
+      $('ledger-gate').hidden = false;
+      $('ledger-main').hidden = true;
+    } else {
+      alert('読み込みに失敗しました: ' + e.message);
+    }
+  } finally {
+    $('btn-reload').textContent = '🔄 読み込む';
   }
-  allEntries = [...m.entries()].map(([date, v]) => ({ date, ...v })).sort((a, b) => a.date.localeCompare(b.date));
-  render();
 }
 
 function filtered() {
@@ -58,6 +76,12 @@ function updateDeleteButtons(es) {
   }
 }
 
+async function deleteDays(dates) {
+  await callRegi('sales_delete_days', { dates });
+  selected.clear();
+  await loadAll();
+}
+
 function render() {
   const es = filtered();
   const gT = es.reduce((s, e) => s + e.total, 0);
@@ -70,7 +94,6 @@ function render() {
   $('stat-items').textContent = gI + '個';
   $('stat-avg').textContent = yen(Math.round(gT / Math.max(1, es.length)));
 
-  // 月別
   const mm = new Map();
   for (const e of es) {
     const mo = e.date.slice(0, 7);
@@ -88,7 +111,6 @@ function render() {
       <span class="sub">${v.days}日・${v.items}個</span>
     </div>`).join('') || '<p style="color:#9ca3af;font-size:13px;">データがありません</p>';
 
-  // 日次表（チェックボックス＋🗑付き）
   $('daily-body').innerHTML = es.map(e => `
     <tr>
       <td style="width:32px;"><input type="checkbox" data-check="${e.date}" ${selected.has(e.date) ? 'checked' : ''}></td>
@@ -103,7 +125,6 @@ function render() {
       <td class="num">${gC}回</td><td class="num">${gI}個</td><td></td>
     </tr>` : '');
 
-  // 削除系イベント配線
   document.querySelectorAll('[data-check]').forEach(cb => cb.addEventListener('change', () => {
     if (cb.checked) selected.add(cb.dataset.check);
     else selected.delete(cb.dataset.check);
@@ -116,7 +137,6 @@ function render() {
     await deleteDays([d]);
   }));
 
-  // 削除ボタンの生成（初回のみDOMに追加）
   if (!$('delete-controls')) {
     const div = document.createElement('div');
     div.id = 'delete-controls';
@@ -134,14 +154,13 @@ function render() {
     $('btn-del-all').addEventListener('click', async () => {
       if (!confirm(`【注意】クラウドに保存されている全ての会計記録（${allEntries.length}日分）を削除します。\n本当に削除してもよろしいですか？`)) return;
       if (!confirm('本当に全削除しますか？この操作は取り消せません。')) return;
-      await SUPA.from('regi_sales_log').delete().gte('id', 0);
+      await callRegi('sales_delete_all');
       selected.clear();
       await loadAll();
     });
   }
   updateDeleteButtons(es);
 
-  // Excel出力ボタン
   $('btn-excel').onclick = () => {
     const wb = XLSX.utils.book_new();
     const daily = [['日付', '売上金額（円）', '会計回数', '売上個数']];
@@ -161,9 +180,19 @@ function render() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  $('range-from').addEventListener('change', e => { from = e.target.value; render(); });
-  $('range-to').addEventListener('change', e => { to = e.target.value; render(); });
-  $('range-clear').addEventListener('click', () => { from = ''; to = ''; $('range-from').value = ''; $('range-to').value = ''; render(); });
-  $('btn-reload').addEventListener('click', loadAll);
-  loadAll();
+  $('ledger-pw-btn').addEventListener('click', tryAuth);
+  $('ledger-pw-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') tryAuth(); });
+
+  // 既に合言葉がある（同一タブで再訪）場合はそのまま開く
+  if (getPw()) {
+    authed = true;
+    $('ledger-gate').hidden = true;
+    $('ledger-main').hidden = false;
+    loadAll();
+  }
+
+  $('range-from').addEventListener('change', e => { from = e.target.value; if (authed) render(); });
+  $('range-to').addEventListener('change', e => { to = e.target.value; if (authed) render(); });
+  $('range-clear').addEventListener('click', () => { from = ''; to = ''; $('range-from').value = ''; $('range-to').value = ''; if (authed) render(); });
+  $('btn-reload').addEventListener('click', () => { if (authed) loadAll(); });
 });
