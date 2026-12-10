@@ -247,9 +247,8 @@ function renderCheckout() {
   if (S.payMode === 'denom') {
     center.innerHTML = `
       <div class="denom-keys">
-        ${[10000,500,5,5000,100,1,2000,50,null,1000,10,'CLEAR'].map((d) =>
-          d === null ? '<div></div>' :
-          `<button class="${d === 'CLEAR' ? 'clear-key' : ''}" data-denom="${d}">${d === 'CLEAR' ? 'CLEAR' : d.toLocaleString()}</button>`
+        ${[10000,500,5,5000,100,1,2000,50,'EXACT',1000,10,'CLEAR'].map((d) =>
+          `<button class="${d === 'CLEAR' ? 'clear-key' : d === 'EXACT' ? 'exact-key' : ''}" data-denom="${d}">${d === 'CLEAR' ? 'CLEAR' : d === 'EXACT' ? 'ピッタリ' : d.toLocaleString()}</button>`
         ).join('')}
       </div>`;
   } else {
@@ -257,14 +256,13 @@ function renderCheckout() {
       <div class="denom-keys">
         ${KEYS.map(k => `<button class="${k === '⌫' ? 'clear-key' : ''}" data-key="${k}">${k}</button>`).join('')}
       </div>
-      <div class="keypad-extra"><button class="exact-btn" id="pay-exact">ピッタリ</button></div>`;
+      <div class="keypad-extra"><button class="exact-btn" id="pay-exact">ピッタリ</button><button class="c-btn" id="pay-c">CLEAR</button></div>`;
   }
-  const kp = $('pay-keypad');
-  kp.innerHTML = KEYS.map(k => `<button class="${k === '⌫' ? 'back-key' : ''}" data-key="${k}">${k}</button>`).join('');
 
   center.querySelectorAll('[data-denom]').forEach(b => b.addEventListener('click', () => {
     const d = b.dataset.denom;
     if (d === 'CLEAR') S.pay = 0;
+    else if (d === 'EXACT') S.pay = cartTotal();
     else S.pay += Number(d);
     renderCheckout();
   }));
@@ -274,10 +272,8 @@ function renderCheckout() {
   }));
   const exact = center.querySelector('#pay-exact');
   if (exact) exact.addEventListener('click', () => { S.pay = cartTotal(); renderCheckout(); });
-  kp.querySelectorAll('[data-key]').forEach(b => b.addEventListener('click', () => {
-    S.pay = applyKey(S.pay, b.dataset.key);
-    renderCheckout();
-  }));
+  const payC = center.querySelector('#pay-c');
+  if (payC) payC.addEventListener('click', () => { S.pay = 0; renderCheckout(); });
 
   $('mode-denom').className = S.payMode === 'denom' ? 'active' : '';
   $('mode-keypad').className = S.payMode === 'keypad' ? 'active' : '';
@@ -676,8 +672,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('checkout-done').addEventListener('click', completeSale);
   $('mode-denom').addEventListener('click', () => { S.payMode = 'denom'; S.pay = 0; renderCheckout(); });
   $('mode-keypad').addEventListener('click', () => { S.payMode = 'keypad'; S.pay = 0; renderCheckout(); });
-  $('pay-keypad-c').addEventListener('click', () => { S.pay = 0; renderCheckout(); });
-  $('pay-keypad-ok').hidden = true;
+  // （お会計のテンキーは中央に統合済み・参照なし）
 
   $('qr-close').addEventListener('click', () => hide('qr-overlay'));
 

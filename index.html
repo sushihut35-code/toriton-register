@@ -11,7 +11,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="css/register.css?v=1">
+  <link rel="stylesheet" href="css/register.css?v=2">
   <script src="js/config.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
@@ -109,16 +109,10 @@
         <button class="done-btn" id="checkout-done">完了</button>
       </div>
     </div>
-    <!-- 中央: 金種/商品数設定 -->
+    <!-- 中央: 入力（額面/テンキー切替） -->
     <div class="pay-center" id="pay-center"></div>
-    <!-- 右: テンキー -->
-    <div class="pay-right">
-      <div class="keypad" id="pay-keypad"></div>
-      <div class="keypad-extra">
-        <button class="c-btn" id="pay-keypad-c">C</button>
-        <button class="ok-btn" id="pay-keypad-ok">✓ 確定 → 次</button>
-      </div>
-    </div>
+    <!-- 右: テンキー（お会計では使用しない・清算のみ） -->
+    <div class="pay-right" hidden></div>
   </div>
 </div>
 
@@ -263,6 +257,6 @@
 </div>
 
 <script src="js/api.js?v=2"></script>
-<script src="js/app.js?v=3"></script>
+<script src="js/app.js?v=4"></script>
 </body>
 </html>

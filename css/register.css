@@ -220,9 +220,11 @@ table.list .num { text-align: right; font-variant-numeric: tabular-nums; }
 .mode-toggle button.active { background: #fff; color: var(--teal); }
 .pay-close { margin-left: auto; color: #fff; font-size: 24px; width: 40px; height: 40px; }
 .pay-main {
-  flex: 1; display: grid; grid-template-columns: 300px 1fr 300px;
+  flex: 1; display: grid; grid-template-columns: 340px 1fr 300px;
   gap: 12px; padding: 12px; min-height: 0;
 }
+/* お会計画面は2カラム（左=明細、右=入力）で中央を広く使う */
+.checkout-screen .pay-main { grid-template-columns: 340px 1fr; }
 
 /* 左: 明細 */
 .pay-left { background: #fff; border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; min-height: 0; }
