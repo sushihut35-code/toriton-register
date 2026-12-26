@@ -66,8 +66,14 @@ function showScreen() {
 }
 
 /* ── ロック解除 ── */
+function proceedUnlock(target) {
+  if (target === 'register') startShift();
+  else if (target === 'cash-open') openOpenCash();
+  else if (target) { show(target); openPanel(target); }
+}
 async function unlock(target) {
   if (S.pwChecking) return;
+  if (S.unlocked) { proceedUnlock(target); return; } // ロック解除済みならそのまま開く
   const pw = $('pw-input').value;
   if (!pw.trim()) { $('pw-error').textContent = '合言葉を入力してください'; return; }
   S.pwChecking = true;
@@ -81,9 +87,7 @@ async function unlock(target) {
       $('pw-input').value = '';
       showScreen();
       refreshAll();
-      if (target === 'register') startShift();
-      else if (target === 'cash-open') openOpenCash();
-      else if (target) show(target), openPanel(target);
+      proceedUnlock(target);
     } else {
       $('pw-error').textContent = '合言葉が違います';
     }
