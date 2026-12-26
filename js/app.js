@@ -22,6 +22,7 @@ const S = {
   todayOpen: null,
   salesVisible: false,
   pwChecking: false,
+  editingMenu: null,
 };
 
 const GRID_STYLE = {
@@ -512,9 +513,19 @@ async function openMenuMng() {
   await loadMaster();
   body.innerHTML = `
     <h3>品目の編集</h3>
-    ${S.menu.map(m => `
+    ${S.menu.map(m => m.id === S.editingMenu ? `
+      <div class="form-grid" style="background:#fff7ed;border-radius:12px;padding:10px;margin-bottom:6px;">
+        <select id="edit-cat">${S.cats.map(c => `<option value="${esc(c.name)}" ${c.name === m.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        <input id="edit-name" value="${esc(m.name)}" placeholder="品名 *">
+        <input id="edit-price" type="number" value="${m.price}" placeholder="価格（円）*">
+        <input id="edit-sort" type="number" value="${m.sort_no}" placeholder="表示順">
+        <div class="full" style="display:flex;gap:8px;">
+          <button class="btn btn-primary" data-save-menu="${m.id}" style="flex:1;padding:10px;">保存</button>
+          <button class="btn btn-gray" data-cancel-menu="1" style="flex:1;padding:10px;">キャンセル</button>
+        </div>
+      </div>` : `
       <div class="mng-row">
-        <div class="name">${esc(m.name)}<div class="cat">${esc(m.category)}</div></div>
+        <div class="name" data-edit-menu="${m.id}" style="cursor:pointer;text-decoration:underline dotted #fdba74;">✏️ ${esc(m.name)}<div class="cat">${esc(m.category)}</div></div>
         <input type="number" value="${m.price}" data-price="${m.id}">
         <button class="toggle ${m.available ? 'on' : 'off'}" data-avail="${m.id}">${m.available ? '販売中' : '売り切れ'}</button>
         <button class="del" data-del-menu="${m.id}">🗑</button>
@@ -533,6 +544,26 @@ async function openMenuMng() {
       <input id="new-category" placeholder="新しいカテゴリ名" style="flex:1;border:1px solid #d1d5db;border-radius:10px;padding:10px 12px;font-size:14px;">
       <button class="btn btn-primary" id="btn-add-cat">追加</button>
     </div>`;
+  body.querySelectorAll('[data-edit-menu]').forEach(el => el.addEventListener('click', () => {
+    S.editingMenu = Number(el.dataset.editMenu);
+    openMenuMng();
+  }));
+  body.querySelectorAll('[data-cancel-menu]').forEach(b => b.addEventListener('click', () => {
+    S.editingMenu = null;
+    openMenuMng();
+  }));
+  body.querySelectorAll('[data-save-menu]').forEach(b => b.addEventListener('click', async () => {
+    const id = Number(b.dataset.saveMenu);
+    const name = $('edit-name').value.trim();
+    const price = Number($('edit-price').value);
+    const sort = $('edit-sort').value ? Number($('edit-sort').value) : 999;
+    if (!name) { alert('品名を入力してください'); return; }
+    if (isNaN(price) || price < 0) { alert('価格は0以上の数値で'); return; }
+    const r = await callRegi('menu_update', { id, category: $('edit-cat').value, name, price, sort_no: sort });
+    if (r.error) { alert(r.error.includes('duplicate') ? '同じカテゴリに同じ品名が既にあります' : '保存に失敗: ' + r.error); return; }
+    S.editingMenu = null;
+    openMenuMng(); renderMenuGrid();
+  }));
   body.querySelectorAll('[data-price]').forEach(inp => inp.addEventListener('change', async () => {
     const v = Number(inp.value);
     if (isNaN(v) || v < 0) { alert('0以上の数値で'); return; }
